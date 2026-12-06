@@ -194,6 +194,7 @@ def test_completes_root_options(tmp_path: Path) -> None:
     assert "--config" in replies
     assert "--completions" in replies
     assert "--color" in replies
+    assert "--mount" in replies
 
 
 def test_completes_subcommand_options(tmp_path: Path) -> None:
@@ -226,6 +227,12 @@ def test_completes_option_equals_value(tmp_path: Path) -> None:
 
 def test_completes_directory_values(tmp_path: Path) -> None:
     replies = _run_completion(tmp_path, ["tether", "run", "--workdir", ""], 3)
+
+    assert "src" in replies
+
+
+def test_completes_extra_mount_directory_values(tmp_path: Path) -> None:
+    replies = _run_completion(tmp_path, ["tether", "--mount", ""], 2)
 
     assert "src" in replies
 

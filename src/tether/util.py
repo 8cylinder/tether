@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 
 CONTAINER_HOME = "/home/tether"
+CONTAINER_MOUNT_ROOT = "/mnt/tether"
 CONTAINER_WORKDIR = "/workdir"
 CONTAINER_USER = "tether"
 
@@ -45,6 +46,13 @@ def container_path_for(host_path: Path, host_home: Path | None = None) -> str:
     except ValueError:
         return str(host_path)
     return str(Path(CONTAINER_HOME) / relative)
+
+
+def container_path_for_extra_mount(host_path: Path) -> str:
+    """Map an ``--mount`` path under the dedicated container mount root."""
+    absolute = Path(os.path.abspath(host_path))
+    relative = absolute.relative_to(absolute.anchor)
+    return str(Path(CONTAINER_MOUNT_ROOT) / relative)
 
 
 def host_uid_gid() -> tuple[int, int]:

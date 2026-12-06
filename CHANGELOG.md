@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+- Add a repeatable root-level `--mount DIR` option that bind-mounts additional
+  existing host directories under `/mnt/tether` for a single invocation
+  without persisting them to the config file. `run` and `shell` use these
+  mounts and `info` reports them.
 - Add a `[docker]` configuration section with `extra_args`, which passes
   additional flags to `docker run` for every harness. This lets `tether run`
   and `tether shell` reach services on the host, such as a host-run Ollama

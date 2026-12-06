@@ -25,6 +25,7 @@ from tether.util import (
     CONTAINER_WORKDIR,
     IMAGE_NAME,
     container_path_for,
+    container_path_for_extra_mount,
     expand_host_path,
     host_uid_gid,
 )
@@ -36,6 +37,7 @@ class AppContext:
 
     config: Config
     color: str = "auto"
+    extra_mounts: tuple[Path, ...] = ()
 
     def out(self) -> Console:
         return ui.console(mode=self.color)
@@ -67,6 +69,31 @@ class AppGroup(_HelpOptions, click.Group):
 
 
 _GLOBAL_OPTIONS = ("-h", "--help", "--version", "--config", "--completions")
+_ROOT_RUN_OPTIONS = ("--color", "--mount")
+
+
+def _split_root_run_options(
+    args: list[str],
+) -> tuple[list[str], list[str]]:
+    """Split leading root options from arguments forwarded to ``run``."""
+    root: list[str] = []
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg in _ROOT_RUN_OPTIONS:
+            root.append(arg)
+            if index + 1 < len(args):
+                root.append(args[index + 1])
+                index += 2
+            else:
+                index += 1
+            continue
+        if any(arg.startswith(f"{option}=") for option in _ROOT_RUN_OPTIONS):
+            root.append(arg)
+            index += 1
+            continue
+        break
+    return root, args[index:]
 
 
 class _DefaultRunGroup(AppGroup):
@@ -74,38 +101,26 @@ class _DefaultRunGroup(AppGroup):
 
     Arguments that are not subcommands are forwarded to ``run``, so
     ``tether --agent claude`` behaves like ``tether run --agent claude``.
-    Root-level options such as ``--color`` are kept before the injected
-    ``run``.
+    Root-level options such as ``--color`` and ``--mount`` are kept before the
+    injected ``run``.
     """
 
     def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
         if not args:
             return super().parse_args(ctx, ["run"])
 
-        first = args[0]
-        if first in _GLOBAL_OPTIONS:
-            return super().parse_args(ctx, args)
-        if first in self.commands:
-            return super().parse_args(ctx, args)
-        if first == "--color":
-            if len(args) == 2:
-                return super().parse_args(ctx, [*args, "run"])
-            if len(args) >= 3 and args[2] not in (
-                *self.commands,
-                *_GLOBAL_OPTIONS,
-            ):
-                return super().parse_args(
-                    ctx, [args[0], args[1], "run", *args[2:]]
-                )
-            return super().parse_args(ctx, args)
-        if first.startswith("--color="):
-            rest = args[1:]
-            if not rest:
-                return super().parse_args(ctx, [*args, "run"])
-            if rest[0] not in (*self.commands, *_GLOBAL_OPTIONS):
-                return super().parse_args(ctx, [args[0], "run", *rest])
-            return super().parse_args(ctx, args)
-        return super().parse_args(ctx, ["run", *args])
+        root, rest = _split_root_run_options(args)
+        if not root:
+            first = args[0]
+            if first in _GLOBAL_OPTIONS or first in self.commands:
+                return super().parse_args(ctx, args)
+            return super().parse_args(ctx, ["run", *args])
+
+        if not rest:
+            return super().parse_args(ctx, [*root, "run"])
+        if rest[0] in (*self.commands, *_GLOBAL_OPTIONS):
+            return super().parse_args(ctx, [*root, *rest])
+        return super().parse_args(ctx, [*root, "run", *rest])
 
 
 def _write_completions(
@@ -152,6 +167,16 @@ def _print_config(
     help="Control colored output.",
 )
 @click.option(
+    "--mount",
+    "extra_mounts",
+    multiple=True,
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    help=(
+        "Additional directory to mount into the container for run and shell. "
+        "Repeat the option to mount more than one directory."
+    ),
+)
+@click.option(
     "--completions",
     is_flag=True,
     is_eager=True,
@@ -168,7 +193,11 @@ def _print_config(
     help="Print the config file path and exit.",
 )
 @click.pass_context
-def main(ctx: click.Context, color: str) -> None:
+def main(
+    ctx: click.Context,
+    color: str,
+    extra_mounts: tuple[Path, ...],
+) -> None:
     """Run AI coding harnesses in a disposable Docker container at /workdir.
 
     With no subcommand, tether is equivalent to tether run.
@@ -177,7 +206,11 @@ def main(ctx: click.Context, color: str) -> None:
         config = load_config()
     except ConfigError as exc:
         raise click.ClickException(str(exc)) from exc
-    ctx.obj = AppContext(config=config, color=color)
+    ctx.obj = AppContext(
+        config=config,
+        color=color,
+        extra_mounts=extra_mounts,
+    )
     ctx.color = ui.color_setting(color)
 
 
@@ -228,7 +261,11 @@ def _show_mounts(
     help="Directory to mount at /workdir. Defaults to the current directory.",
 )
 @click.pass_obj
-def run(obj: AppContext, agent: str | None, workdir: Path | None) -> None:
+def run(
+    obj: AppContext,
+    agent: str | None,
+    workdir: Path | None,
+) -> None:
     """Start the container and run an agent harness."""
     _require_docker()
     _require_image()
@@ -238,7 +275,9 @@ def run(obj: AppContext, agent: str | None, workdir: Path | None) -> None:
     harness = HARNESSES[agent]
     host_workdir = (workdir or Path.cwd()).resolve()
 
-    mounted, skipped = resolve_mounts(config, agent)
+    mounted, skipped = resolve_mounts(
+        config, agent, extra_mounts=obj.extra_mounts
+    )
     _show_skipped(obj, skipped)
     _show_mounts(obj, host_workdir, mounted)
 
@@ -337,6 +376,16 @@ def info(obj: AppContext) -> None:
                 f"{escape(container_path_for(host))}"
             )
 
+    if obj.extra_mounts:
+        console.print("")
+        console.print("[bold]additional mounts (this invocation):[/bold]")
+        for path in obj.extra_mounts:
+            host = expand_host_path(str(path))
+            console.print(
+                f"  [green]{'ok':^7}[/green] {escape(str(host))}  ->  "
+                f"{escape(container_path_for_extra_mount(host))}"
+            )
+
     console.print("")
     console.print("[bold]extra installed apps:[/bold]")
     console.print(
@@ -365,7 +414,11 @@ def shell(obj: AppContext, workdir: Path | None) -> None:
 
     config = obj.config
     host_workdir = (workdir or Path.cwd()).resolve()
-    mounted, skipped = resolve_mounts(config, config.default_agent)
+    mounted, skipped = resolve_mounts(
+        config,
+        config.default_agent,
+        extra_mounts=obj.extra_mounts,
+    )
     _show_skipped(obj, skipped)
     _show_mounts(obj, host_workdir, mounted)
 

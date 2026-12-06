@@ -5,14 +5,19 @@ from __future__ import annotations
 import os
 import tomllib
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from platformdirs import user_config_dir
 
 from tether.harnesses import DEFAULT_AGENT, HARNESSES
-from tether.util import container_path_for, expand_host_path, looks_like_file
+from tether.util import (
+    container_path_for,
+    container_path_for_extra_mount,
+    expand_host_path,
+    looks_like_file,
+)
 
 APP_NAME = "tether"
 KNOWN_TOP_LEVEL = {"default", "deafault", "docker", *HARNESSES}
@@ -198,6 +203,7 @@ def resolve_mounts(
     agent: str,
     *,
     create_missing: bool = True,
+    extra_mounts: Sequence[Path] = (),
 ) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
     """Resolve host mount paths for ``agent``.
 
@@ -205,13 +211,21 @@ def resolve_mounts(
     ``(host_path, container_path)`` pairs and ``skipped`` records paths that
     could not be mounted with a reason.
 
+    ``extra_mounts`` are additional directories for the current invocation,
+    such as those supplied with ``tether --mount``. They must already exist;
+    unlike configured mounts they are never created. They are mounted under
+    :data:`tether.util.CONTAINER_MOUNT_ROOT` at their absolute host path, so
+    they cannot shadow existing container directories.
+
     The bind source is resolved (following symlinks) while the container path is
     derived from the logical path, so a symlinked mount directory still lands
     where the harness looks for it.
 
-    For every mounted directory, top-level symlinks that point *outside* the
-    directory are also mounted at the path they resolve to inside the container
-    (Docker does not follow symlinks within a bind-mounted tree).
+    For configured mounts, top-level symlinks that point *outside* the directory
+    are also mounted at the path they resolve to inside the container (Docker
+    does not follow symlinks within a bind-mounted tree). Extra mounts do not
+    follow outward symlinks, so they cannot create mounts outside their
+    dedicated container root.
     """
     mounts: list[tuple[str, str]] = []
     skipped: list[tuple[str, str]] = []
@@ -227,29 +241,53 @@ def resolve_mounts(
         seen_containers.add(container)
         mounts.append((host_str, container))
 
-    for raw in config.raw_mounts_for(agent):
-        logical = expand_host_path(raw, base)
+    def resolve(
+        raw: str,
+        mount_base: Path,
+        *,
+        create: bool,
+        container_for: Callable[[Path], str] = container_path_for,
+        follow_symlinks: bool = True,
+    ) -> None:
+        logical = expand_host_path(raw, mount_base)
 
         if logical.is_symlink() and not logical.exists():
             skipped.append((raw, "broken symlink"))
-            continue
+            return
 
         if not logical.exists():
             if looks_like_file(logical):
                 skipped.append((raw, "file does not exist"))
-                continue
-            if create_missing:
+                return
+            if create:
                 logical.mkdir(parents=True, exist_ok=True)
             else:
                 skipped.append((raw, "does not exist"))
-                continue
+                return
 
-        container = container_path_for(logical)
+        container = container_for(logical)
         source = logical.resolve()
         add(source, container)
 
         if source.is_dir():
-            _add_symlink_mounts(source, container, add, skipped)
+            _add_symlink_mounts(
+                source,
+                container,
+                add,
+                skipped,
+                follow_outward=follow_symlinks,
+            )
+
+    for raw in config.raw_mounts_for(agent):
+        resolve(raw, base, create=create_missing)
+    for extra in extra_mounts:
+        resolve(
+            str(extra),
+            Path.cwd(),
+            create=False,
+            container_for=container_path_for_extra_mount,
+            follow_symlinks=False,
+        )
 
     return mounts, skipped
 
@@ -259,13 +297,16 @@ def _add_symlink_mounts(
     container_dir: str,
     add: Callable[[Path, str], None],
     skipped: list[tuple[str, str]],
+    *,
+    follow_outward: bool = True,
 ) -> None:
     """Bind-mount top-level symlinks inside ``host_dir`` so they resolve.
 
     Docker copies symlinks in a bind-mounted tree verbatim, so a link pointing
     outside the tree dangles in the container. Each such link gets one extra
     mount of its resolved target at the path the link resolves to *inside* the
-    container.
+    container. With ``follow_outward=False`` those targets are reported instead
+    of mounted, keeping the mount confined to its container root.
     """
     try:
         entries = sorted(host_dir.iterdir())
@@ -288,6 +329,10 @@ def _add_symlink_mounts(
             pass
         else:
             continue  # stays inside the mounted tree, so it already resolves
+
+        if not follow_outward:
+            skipped.append((str(entry), "symlink target is outside the mount"))
+            continue
 
         link = os.readlink(entry)
         if os.path.isabs(link):

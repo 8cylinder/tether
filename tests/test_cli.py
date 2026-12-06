@@ -10,6 +10,7 @@ from click.testing import CliRunner
 from tether import cli, docker, local
 from tether.cli import main
 from tether.config import Config, ConfigError
+from tether.util import container_path_for_extra_mount
 
 
 def _config(
@@ -51,6 +52,30 @@ def _stub_run(
         extra_args: Sequence[str] = (),
     ) -> int:
         calls.append(command)
+        return 0
+
+    monkeypatch.setattr(docker, "run_container", fake_run_container)
+    return calls
+
+
+def _stub_mount_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> list[list[tuple[str, str]]]:
+    config = _config(tmp_path)
+    monkeypatch.setattr(cli, "load_config", lambda: config)
+    monkeypatch.setattr(cli, "_require_docker", lambda: None)
+    monkeypatch.setattr(cli, "_require_image", lambda: None)
+    calls: list[list[tuple[str, str]]] = []
+
+    def fake_run_container(
+        image: str,
+        workdir: Path,
+        mounts: list[tuple[str, str]],
+        command: list[str],
+        *,
+        extra_args: Sequence[str] = (),
+    ) -> int:
+        calls.append(list(mounts))
         return 0
 
     monkeypatch.setattr(docker, "run_container", fake_run_container)
@@ -174,6 +199,150 @@ def test_docker_extra_args_are_passed_through(
 
     assert result.exit_code == 0
     assert captured == [["--add-host=host.docker.internal:host-gateway"]]
+
+
+def test_bare_invocation_forwards_mount_options(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _stub_mount_run(tmp_path, monkeypatch)
+    extra = tmp_path / "extra"
+    extra.mkdir()
+
+    result = CliRunner().invoke(main, ["--mount", str(extra)])
+
+    assert result.exit_code == 0
+    assert (str(extra), container_path_for_extra_mount(extra)) in calls[0]
+
+
+def test_run_mounts_extra_directories(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _stub_mount_run(tmp_path, monkeypatch)
+    one = tmp_path / "one"
+    two = tmp_path / "two"
+    one.mkdir()
+    two.mkdir()
+
+    result = CliRunner().invoke(
+        main, ["--mount", str(one), "--mount", str(two), "run"]
+    )
+
+    assert result.exit_code == 0
+    assert (str(one), container_path_for_extra_mount(one)) in calls[0]
+    assert (str(two), container_path_for_extra_mount(two)) in calls[0]
+
+
+def test_shell_mounts_extra_directories(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _stub_mount_run(tmp_path, monkeypatch)
+    extra = tmp_path / "extra"
+    extra.mkdir()
+
+    result = CliRunner().invoke(main, ["--mount", str(extra), "shell"])
+
+    assert result.exit_code == 0
+    assert (str(extra), container_path_for_extra_mount(extra)) in calls[0]
+
+
+def test_run_extra_mounts_do_not_persist(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _stub_mount_run(tmp_path, monkeypatch)
+    extra = tmp_path / "extra"
+    extra.mkdir()
+
+    first = CliRunner().invoke(main, ["--mount", str(extra), "run"])
+    second = CliRunner().invoke(main, ["run"])
+
+    assert first.exit_code == 0
+    assert second.exit_code == 0
+    assert (str(extra), container_path_for_extra_mount(extra)) in calls[0]
+    assert (str(extra), container_path_for_extra_mount(extra)) not in calls[1]
+
+
+def test_extra_mounts_skip_outward_symlinks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _stub_mount_run(tmp_path, monkeypatch)
+    extra = tmp_path / "extra"
+    outside = tmp_path / "outside"
+    extra.mkdir()
+    outside.mkdir()
+    (extra / "link").symlink_to(outside)
+
+    result = CliRunner().invoke(main, ["--mount", str(extra), "run"])
+
+    assert result.exit_code == 0
+    assert (str(extra), container_path_for_extra_mount(extra)) in calls[0]
+    assert (str(outside), str(outside)) not in calls[0]
+    assert "symlink target is outside the mount" in result.stderr
+
+
+def test_info_lists_extra_mounts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _info_stubs(tmp_path, monkeypatch)
+    extra = tmp_path / "extra"
+    extra.mkdir()
+
+    result = CliRunner().invoke(main, ["--mount", str(extra), "info"])
+
+    assert result.exit_code == 0
+    assert "additional mounts (this invocation):" in result.stdout
+    assert str(extra) in result.stdout
+    assert container_path_for_extra_mount(extra) in result.stdout
+
+
+def test_mount_is_ignored_for_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[bool] = []
+    extra = tmp_path / "extra"
+    extra.mkdir()
+    monkeypatch.setattr(cli, "load_config", lambda: _config(tmp_path))
+    monkeypatch.setattr(cli, "_require_docker", lambda: None)
+    monkeypatch.setattr(
+        docker,
+        "build_image",
+        lambda image, *, uid, gid, update_software=False: calls.append(
+            update_software
+        ),
+    )
+
+    result = CliRunner().invoke(main, ["--mount", str(extra), "build"])
+
+    assert result.exit_code == 0
+    assert calls == [False]
+
+
+def test_run_rejects_missing_extra_mount(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _stub_mount_run(tmp_path, monkeypatch)
+    missing = tmp_path / "missing"
+
+    result = CliRunner().invoke(main, ["--mount", str(missing), "run"])
+
+    output = result.output + result.stderr
+    assert result.exit_code != 0
+    assert "does not exist" in output
+    assert calls == []
+
+
+def test_run_rejects_mount_after_subcommand(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _stub_mount_run(tmp_path, monkeypatch)
+    extra = tmp_path / "extra"
+    extra.mkdir()
+
+    result = CliRunner().invoke(main, ["run", "--mount", str(extra)])
+
+    output = result.output + result.stderr
+    assert result.exit_code != 0
+    assert "No such option" in output
+    assert calls == []
 
 
 def test_build_calls_docker(

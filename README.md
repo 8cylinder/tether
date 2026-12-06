@@ -81,6 +81,29 @@ appear before the subcommand.
 | `tether local ollama` | Check a host Ollama server and print the commands needed to make it available to the container. Exits non-zero when something still needs fixing. |
 | `tether clean` | Force-remove the tether image. |
 
+Use the root `--mount` option before the subcommand to make an additional
+existing host directory available to the container for a single invocation.
+Repeat it to mount more than one directory. `run` and `shell` use these
+mounts; `info` reports them; other commands ignore them. The mounts are
+ephemeral: they are not saved to the config file and disappear the next time
+`tether` runs without them.
+
+Extra mounts appear under `/mnt/tether` at their absolute host path, so they
+cannot shadow existing container directories:
+
+```text
+--mount=/path/to/data       -> /mnt/tether/path/to/data
+--mount=/home/you/bin       -> /mnt/tether/home/you/bin
+```
+
+```bash
+tether --mount=/path/to/data --mount=/path/to/other
+tether --mount=/path/to/data shell
+```
+
+Top-level symlinks inside an extra mount that point outside it are reported
+and not followed, keeping the mount confined to its dedicated container root.
+
 ### Global options
 
 | Option | Description |
@@ -90,6 +113,7 @@ appear before the subcommand.
 | `--config` | Print the absolute config file path and exit. |
 | `--completions` | Write the bash completion script and exit. The path is printed to stdout; instructions and warnings go to stderr. |
 | `--color [auto\|always\|never]` | Control colored output. Defaults to `auto`. |
+| `--mount DIR` | Mount an existing host directory under `/mnt/tether` for this invocation. Repeat to mount more than one directory. Used by `run` and `shell`. |
 
 `--color=auto` respects `NO_COLOR`, `FORCE_COLOR`, `TERM=dumb`, and whether the
 destination is a terminal. `--color=always` forces color; `--color=never`
