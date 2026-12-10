@@ -4,6 +4,9 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+- Override Docker's default detach key sequence so Ctrl-P reaches the shell and
+  harnesses instead of being buffered by Docker's Ctrl-P Ctrl-Q detach
+  sequence.
 - Add a repeatable root-level `--mount DIR` option that bind-mounts additional
   existing host directories under `/mnt/tether` for a single invocation
   without persisting them to the config file. `run` and `shell` use these

@@ -74,6 +74,7 @@ def test_run_container(recorder: Recorder, tmp_path: Path) -> None:
     command = recorder.commands[0]
     assert command[:2] == ["docker", "run"]
     assert "--rm" in command
+    assert command[command.index("--detach-keys") + 1] == docker.DETACH_KEYS
     assert f"{tmp_path}:/workdir" in command
     assert f"{tmp_path}:/home/tether/.config/opencode" in command
     assert command[-2:] == ["tether:latest", "opencode"]

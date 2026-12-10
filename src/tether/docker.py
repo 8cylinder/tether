@@ -44,6 +44,12 @@ EXTRA_APPS: tuple[str, ...] = (
     "zsh",
 )
 
+# Ctrl-P is readline's previous-history key. Docker's default detach sequence
+# (Ctrl-P, Ctrl-Q) makes the client hold Ctrl-P until the next keypress, so
+# history navigation skips entries inside the container. Use a sequence that
+# does not collide with readline or common editors.
+DETACH_KEYS = "ctrl-],ctrl-q"
+
 
 class DockerError(RuntimeError):
     """Raised when a docker command fails."""
@@ -141,6 +147,8 @@ def run_container(
         "--rm",
         "--interactive",
         "--tty",
+        "--detach-keys",
+        DETACH_KEYS,
         "--hostname",
         "tether",
         "--env",
