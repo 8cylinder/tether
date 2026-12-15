@@ -114,6 +114,7 @@ and not followed, keeping the mount confined to its dedicated container root.
 | `--completions` | Write the bash completion script and exit. The path is printed to stdout; instructions and warnings go to stderr. |
 | `--color [auto\|always\|never]` | Control colored output. Defaults to `auto`. |
 | `--mount DIR` | Mount an existing host directory under `/mnt/tether` for this invocation. Repeat to mount more than one directory. Used by `run` and `shell`. |
+| `--gh-token` | Run `gh auth token` on the host and pass the token into the container as `GH_TOKEN`. Used by `run` and `shell`. If `gh` is missing, not authenticated, or prints no token, tether exits with an error before starting the container. |
 
 `--color=auto` respects `NO_COLOR`, `FORCE_COLOR`, `TERM=dumb`, and whether the
 destination is a terminal. `--color=always` forces color; `--color=never`

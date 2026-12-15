@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from importlib import resources
 from pathlib import Path
 
@@ -134,12 +135,15 @@ def run_container(
     command: list[str],
     *,
     extra_args: Sequence[str] = (),
+    extra_env: Mapping[str, str] | None = None,
 ) -> int:
     """Run a one-off interactive container with the project and mounts
     attached.
 
     ``extra_args`` are inserted before the image name so callers can pass
     additional ``docker run`` flags without changing the base invocation.
+    ``extra_env`` entries are forwarded from the docker client environment
+    into the container by name, keeping their values out of the command line.
     """
     args = [
         "docker",
@@ -160,11 +164,16 @@ def run_container(
     ]
     for host, container in mounts:
         args += ["--volume", f"{host}:{container}"]
+    env: dict[str, str] | None = None
+    if extra_env:
+        for key in extra_env:
+            args += ["--env", key]
+        env = {**os.environ, **extra_env}
     args += list(extra_args)
     args.append(image)
     args += command
 
-    result = subprocess.run(args, check=False)
+    result = subprocess.run(args, check=False, env=env)
     return result.returncode
 
 

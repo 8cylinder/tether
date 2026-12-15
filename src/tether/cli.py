@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import shutil
+import subprocess
 import textwrap
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,6 +40,7 @@ class AppContext:
     config: Config
     color: str = "auto"
     extra_mounts: tuple[Path, ...] = ()
+    gh_token: bool = False
 
     def out(self) -> Console:
         return ui.console(mode=self.color)
@@ -70,6 +73,7 @@ class AppGroup(_HelpOptions, click.Group):
 
 _GLOBAL_OPTIONS = ("-h", "--help", "--version", "--config", "--completions")
 _ROOT_RUN_OPTIONS = ("--color", "--mount")
+_ROOT_RUN_FLAGS = ("--gh-token",)
 
 
 def _split_root_run_options(
@@ -80,6 +84,10 @@ def _split_root_run_options(
     index = 0
     while index < len(args):
         arg = args[index]
+        if arg in _ROOT_RUN_FLAGS:
+            root.append(arg)
+            index += 1
+            continue
         if arg in _ROOT_RUN_OPTIONS:
             root.append(arg)
             if index + 1 < len(args):
@@ -177,6 +185,14 @@ def _print_config(
     ),
 )
 @click.option(
+    "--gh-token",
+    is_flag=True,
+    help=(
+        "Pass the token from 'gh auth token' into the container as "
+        "GH_TOKEN. Used by run and shell."
+    ),
+)
+@click.option(
     "--completions",
     is_flag=True,
     is_eager=True,
@@ -197,6 +213,7 @@ def main(
     ctx: click.Context,
     color: str,
     extra_mounts: tuple[Path, ...],
+    gh_token: bool,
 ) -> None:
     """Run AI coding harnesses in a disposable Docker container at /workdir.
 
@@ -210,8 +227,40 @@ def main(
         config=config,
         color=color,
         extra_mounts=extra_mounts,
+        gh_token=gh_token,
     )
     ctx.color = ui.color_setting(color)
+
+
+def _gh_auth_token() -> str:
+    """Return the host's GitHub token from ``gh auth token``."""
+    if shutil.which("gh") is None:
+        raise click.ClickException(
+            "could not get GitHub token: gh was not found on PATH."
+        )
+    try:
+        result = subprocess.run(
+            ["gh", "auth", "token"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError as exc:
+        raise click.ClickException(
+            f"could not get GitHub token: {exc}"
+        ) from exc
+    token = result.stdout.strip()
+    if result.returncode != 0:
+        detail = result.stderr.strip() or f"exit code {result.returncode}"
+        raise click.ClickException(
+            f"could not get GitHub token: gh auth token failed: {detail}"
+        )
+    if not token:
+        raise click.ClickException(
+            "could not get GitHub token: gh auth token returned no token. "
+            "Run 'gh auth login' first."
+        )
+    return token
 
 
 def _require_docker() -> None:
@@ -269,6 +318,7 @@ def run(
     """Start the container and run an agent harness."""
     _require_docker()
     _require_image()
+    extra_env = {"GH_TOKEN": _gh_auth_token()} if obj.gh_token else None
 
     config = obj.config
     agent = agent or config.default_agent
@@ -292,6 +342,7 @@ def run(
         mounted,
         command,
         extra_args=config.docker_args,
+        extra_env=extra_env,
     )
     raise SystemExit(code)
 
@@ -411,6 +462,7 @@ def shell(obj: AppContext, workdir: Path | None) -> None:
     """Open an interactive shell in the container at /workdir."""
     _require_docker()
     _require_image()
+    extra_env = {"GH_TOKEN": _gh_auth_token()} if obj.gh_token else None
 
     config = obj.config
     host_workdir = (workdir or Path.cwd()).resolve()
@@ -428,6 +480,7 @@ def shell(obj: AppContext, workdir: Path | None) -> None:
         mounted,
         ["bash"],
         extra_args=config.docker_args,
+        extra_env=extra_env,
     )
     raise SystemExit(code)
 

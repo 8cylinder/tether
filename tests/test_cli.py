@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import tomllib
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from click.testing import CliRunner
@@ -50,6 +51,7 @@ def _stub_run(
         command: list[str],
         *,
         extra_args: Sequence[str] = (),
+        extra_env: Mapping[str, str] | None = None,
     ) -> int:
         calls.append(command)
         return 0
@@ -74,6 +76,7 @@ def _stub_mount_run(
         command: list[str],
         *,
         extra_args: Sequence[str] = (),
+        extra_env: Mapping[str, str] | None = None,
     ) -> int:
         calls.append(list(mounts))
         return 0
@@ -157,6 +160,7 @@ def test_shell_runs_bash(
         command: list[str],
         *,
         extra_args: Sequence[str] = (),
+        extra_env: Mapping[str, str] | None = None,
     ) -> int:
         calls.append(command)
         return 0
@@ -189,6 +193,7 @@ def test_docker_extra_args_are_passed_through(
         args: list[str],
         *,
         extra_args: Sequence[str] = (),
+        extra_env: Mapping[str, str] | None = None,
     ) -> int:
         captured.append(list(extra_args))
         return 0
@@ -199,6 +204,133 @@ def test_docker_extra_args_are_passed_through(
 
     assert result.exit_code == 0
     assert captured == [["--add-host=host.docker.internal:host-gateway"]]
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--gh-token"],
+        ["--gh-token", "--agent", "claude"],
+        ["--gh-token", "shell"],
+    ],
+)
+def test_gh_token_is_passed_to_container(
+    args: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured: list[Mapping[str, str] | None] = []
+    monkeypatch.setattr(cli, "load_config", lambda: _config(tmp_path))
+    monkeypatch.setattr(cli, "_require_docker", lambda: None)
+    monkeypatch.setattr(cli, "_require_image", lambda: None)
+    monkeypatch.setattr(cli, "_gh_auth_token", lambda: "secret-token")
+
+    def fake_run_container(
+        image: str,
+        workdir: Path,
+        mounts: list[tuple[str, str]],
+        command: list[str],
+        *,
+        extra_args: Sequence[str] = (),
+        extra_env: Mapping[str, str] | None = None,
+    ) -> int:
+        captured.append(extra_env)
+        return 0
+
+    monkeypatch.setattr(docker, "run_container", fake_run_container)
+
+    result = CliRunner().invoke(main, args)
+
+    assert result.exit_code == 0
+    assert captured == [{"GH_TOKEN": "secret-token"}]
+    assert "secret-token" not in result.output
+
+
+def test_gh_auth_token_reads_stdout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    commands: list[list[str]] = []
+
+    def fake_run(command: list[str], **kwargs: object) -> SimpleNamespace:
+        commands.append(command)
+        return SimpleNamespace(returncode=0, stdout="  tok\n", stderr="")
+
+    monkeypatch.setattr(cli.shutil, "which", lambda _: "/usr/bin/gh")
+    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+
+    assert cli._gh_auth_token() == "tok"
+    assert commands == [["gh", "auth", "token"]]
+
+
+def test_gh_auth_token_missing_gh(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _stub_run(tmp_path, monkeypatch)
+    monkeypatch.setattr(cli.shutil, "which", lambda _: None)
+
+    result = CliRunner().invoke(main, ["--gh-token"])
+
+    assert result.exit_code != 0
+    assert "gh was not found on PATH" in result.stderr
+    assert calls == []
+
+
+def test_gh_auth_token_os_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _stub_run(tmp_path, monkeypatch)
+    monkeypatch.setattr(cli.shutil, "which", lambda _: "/usr/bin/gh")
+
+    def fail_run(command: list[str], **kwargs: object) -> SimpleNamespace:
+        raise OSError("boom")
+
+    monkeypatch.setattr(cli.subprocess, "run", fail_run)
+
+    result = CliRunner().invoke(main, ["--gh-token"])
+
+    assert result.exit_code != 0
+    assert "boom" in result.stderr
+    assert calls == []
+
+
+@pytest.mark.parametrize("args", [["--gh-token"], ["--gh-token", "shell"]])
+def test_gh_token_failure_halts(
+    args: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _stub_run(tmp_path, monkeypatch)
+    monkeypatch.setattr(cli, "_require_image", lambda: None)
+    monkeypatch.setattr(cli.shutil, "which", lambda _: "/usr/bin/gh")
+    monkeypatch.setattr(
+        cli.subprocess,
+        "run",
+        lambda command, **kwargs: SimpleNamespace(
+            returncode=1, stdout="", stderr="not logged in"
+        ),
+    )
+
+    result = CliRunner().invoke(main, args)
+
+    assert result.exit_code != 0
+    assert "gh auth token failed: not logged in" in result.stderr
+    assert calls == []
+
+
+def test_gh_auth_token_empty_output_halts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _stub_run(tmp_path, monkeypatch)
+    monkeypatch.setattr(cli.shutil, "which", lambda _: "/usr/bin/gh")
+    monkeypatch.setattr(
+        cli.subprocess,
+        "run",
+        lambda command, **kwargs: SimpleNamespace(
+            returncode=0, stdout=" \n", stderr=""
+        ),
+    )
+
+    result = CliRunner().invoke(main, ["--gh-token"])
+
+    assert result.exit_code != 0
+    assert "returned no token" in result.stderr
+    assert calls == []
 
 
 def test_bare_invocation_forwards_mount_options(

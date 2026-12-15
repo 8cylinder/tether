@@ -12,10 +12,12 @@ from tether import docker
 class Recorder:
     def __init__(self, returncode: int = 0) -> None:
         self.commands: list[list[str]] = []
+        self.kwargs: list[dict[str, object]] = []
         self.returncode = returncode
 
     def __call__(self, command: list[str], **kwargs: object) -> SimpleNamespace:
         self.commands.append(command)
+        self.kwargs.append(kwargs)
         return SimpleNamespace(returncode=self.returncode, stdout="", stderr="")
 
 
@@ -93,6 +95,24 @@ def test_run_container_extra_args(recorder: Recorder, tmp_path: Path) -> None:
     command = recorder.commands[0]
     assert extra in command
     assert command.index(extra) < command.index("tether:latest")
+
+
+def test_run_container_extra_env(recorder: Recorder, tmp_path: Path) -> None:
+    docker.run_container(
+        "tether:latest",
+        tmp_path,
+        [],
+        ["bash"],
+        extra_env={"GH_TOKEN": "secret-token"},
+    )
+
+    command = recorder.commands[0]
+    flag = command.index("--env", command.index("TERM"))
+    assert command[flag : flag + 2] == ["--env", "GH_TOKEN"]
+    assert "secret-token" not in command
+    env = recorder.kwargs[0]["env"]
+    assert isinstance(env, dict)
+    assert env["GH_TOKEN"] == "secret-token"
 
 
 def test_remove_image(recorder: Recorder) -> None:
