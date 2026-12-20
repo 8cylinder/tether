@@ -22,12 +22,16 @@ The per-user configuration file. On macOS it lives under
 `~/Library/Application Support/tether/config.toml`. Run `tether --config` to
 print the exact path for the current platform.
 
+`$BASH_COMPLETION_USER_DIR/completions/tether.bash`
+
+The generated bash completion script when `$BASH_COMPLETION_USER_DIR` is set;
+its first non-empty colon-separated entry is used as the base directory.
+
 `$XDG_DATA_HOME/bash-completion/completions/tether.bash`
 
-The generated bash completion script. When `$XDG_DATA_HOME` is unset it is
-written to `~/.local/share/bash-completion/completions/tether.bash`. If
-`$BASH_COMPLETION_USER_DIR` is set, its first non-empty colon-separated entry
-is used instead.
+The generated bash completion script when `$BASH_COMPLETION_USER_DIR` is not
+set. When `$XDG_DATA_HOME` is unset it is written to
+`~/.local/share/bash-completion/completions/tether.bash`.
 
 ## ENVIRONMENT
 
@@ -46,8 +50,9 @@ over `NO_COLOR`.
 
 `BASH_COMPLETION_USER_DIR`
 
-The first non-empty colon-separated entry is used as the base directory for the
-generated completion script.
+The first non-empty colon-separated entry is used as bash-completion's base
+directory; the generated script is written under its `completions`
+subdirectory.
 
 `XDG_DATA_HOME`
 

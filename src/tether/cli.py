@@ -140,19 +140,13 @@ def _write_completions(
     if not isinstance(ctx.command, click.Group):
         raise click.ClickException("Completions require a command group.")
     try:
-        path = completions.install_bash_completion(
+        completions.install_bash_completion(
             ctx.command, ctx.info_name or "tether", __version__
         )
     except OSError as exc:
         raise click.ClickException(
             f"Could not write completion script: {exc}"
         ) from exc
-
-    click.echo("To enable completions in the current terminal, run:", err=True)
-    click.echo(f"  source {path}", err=True)
-    warning = completions.completion_warning(completions.bash_version())
-    if warning:
-        click.echo(f"warning: {warning}", err=True)
     ctx.exit()
 
 

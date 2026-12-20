@@ -243,16 +243,16 @@ Then run `tether run`, open `/models`, and choose an `ollama/` model.
 ## Bash completions
 
 ```bash
-tether --completions
+make install-completions
 ```
 
-The command writes a static completion script to
-`$BASH_COMPLETION_USER_DIR/bash-completion/completions/tether.bash` when
-`$BASH_COMPLETION_USER_DIR` is set (first non-empty colon-separated entry),
+The command writes a static completion script to the first non-empty
+`BASH_COMPLETION_USER_DIR` entry's `completions` directory as `tether.bash`,
 otherwise to `$XDG_DATA_HOME/bash-completion/completions/tether.bash`, and
 otherwise to `~/.local/share/bash-completion/completions/tether.bash`. It prints
 only the path to stdout and prints the `source` command and any warnings to
-stderr.
+stderr. `make install` runs `make install-completions` automatically, and
+removes a stale unsuffixed `tether` file.
 
 To enable completions in the current terminal:
 
@@ -261,8 +261,8 @@ source ~/.local/share/bash-completion/completions/tether.bash
 ```
 
 The generated script uses bash arrays, `compgen`, `compopt`, and
-`complete -o nosort`, so it requires bash 4.4 or newer. tether warns when the
-`bash` on `PATH` is older. Automatic loading of `tether.bash` requires
+`complete -o nosort`, so it requires bash 4.4 or newer. tether warns when
+`bash` is missing from `PATH`. Automatic loading of `tether.bash` requires
 bash-completion 2.18 or newer; older 2.x versions can still source the file
 manually.
 
