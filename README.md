@@ -30,6 +30,7 @@ Documentation: <https://8cylinder.github.io/tether/>
 - bash 4.4 or newer for shell completions.
 - bash-completion 2.18 or newer for automatic completion loading.
 - Linux or macOS. On Windows, use WSL2.
+- gitleaks 8.19 or newer to commit ([install instructions](https://github.com/gitleaks/gitleaks#installing)).
 
 ## Installation
 
@@ -298,13 +299,23 @@ the Sphinx site but not generated from it.
 
 ```bash
 make sync          # uv sync --all-groups
+make hooks         # install the git hook that blocks secrets
 make fmt           # ruff format
 make lint          # ruff check --fix
 make type          # ty check
 make test          # pytest with branch coverage
+make secrets       # scan the repository history for secrets
 make check         # format check, lint, types, tests, and docs
 make build         # build the wheel and sdist into dist/
 ```
+
+`make hooks` sets `core.hooksPath` to `.githooks`; run it once per clone. The
+hook refuses commits when gitleaks is missing or older than 8.19. Commit with
+`git commit --no-verify` to bypass it. CI runs `make secrets`, so a bypassed
+secret is still caught before it reaches the default branch.
+
+`make secrets` scans the repository history with gitleaks and needs `gitleaks`
+on `PATH`.
 
 Run one test:
 
